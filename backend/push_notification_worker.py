@@ -142,6 +142,19 @@ class PushNotificationWorker:
         for offset in range(0, len(values), size):
             yield values[offset:offset + size]
 
+    def _eligible_analysis_users(self, users: list[str]) -> set[str]:
+        allowed: set[str] = set()
+        for batch in self._batches(users):
+            rows = self._request("POST", "/rest/v1/rpc/eligible_analysis_push_users_iOS",
+                                 body={"p_user_ids": batch})
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get("user_id"), str)
+                for row in rows
+            ):
+                raise RuntimeError("Invalid analysis push eligibility response")
+            allowed.update(row["user_id"] for row in rows if row["user_id"] in batch)
+        return allowed
+
     def _eligible_devices(self, asset_id: str, model_version: str) -> list[dict[str, Any]]:
         favorites = self._all_rows("/rest/v1/favorites_iOS", {
             "select": "user_id", "asset_id": f"eq.{asset_id}",
@@ -156,6 +169,8 @@ class PushNotificationWorker:
                 "favorite_model_version": f"eq.{model_version}",
             }, order="user_id.asc")
             enabled_users.update(str(row["user_id"]) for row in profiles)
+        # Server clock and entitlements apply to paid signals, including retries.
+        enabled_users = self._eligible_analysis_users(sorted(enabled_users))
         devices: dict[str, dict[str, Any]] = {}
         for batch in self._batches(sorted(enabled_users)):
             params = {
