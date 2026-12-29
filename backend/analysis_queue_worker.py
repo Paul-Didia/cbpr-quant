@@ -150,18 +150,6 @@ class AnalysisQueueWorker:
         )
         return any(marker in message for marker in permanent_markers)
 
-    def _disable_asset(self, asset_id: str) -> None:
-        self._request(
-            "PATCH",
-            "/rest/v1/assets_iOS",
-            params={"id": f"eq.{asset_id}"},
-            body={
-                "is_available": False,
-                "twelve_data_accessible": False,
-                "updated_at": _utc_now(),
-            },
-        )
-
     def _fail_job(self, job: dict[str, Any], error: Exception) -> None:
         attempts = max(1, int(job.get("attempts", 1) or 1))
         if isinstance(error, TwelveDataDeferredError):
@@ -181,16 +169,8 @@ class AnalysisQueueWorker:
         permanent = self._is_permanent_error(error)
         exhausted = attempts >= self.max_attempts
 
-        if permanent:
-            try:
-                self._disable_asset(str(job["asset_id"]))
-                print(f"[QUEUE] Disabled unavailable asset {job['asset_id']}")
-            except Exception as disable_error:
-                print(
-                    "[QUEUE] Unable to disable unavailable asset "
-                    f"{job.get('asset_id')}: {disable_error}"
-                )
-
+        # Analysis failures only affect the job. Catalogue availability is
+        # managed separately from provider responses and retry decisions.
         if permanent or exhausted:
             available_at = TERMINAL_AVAILABLE_AT
             stored_attempts = max(attempts, self.max_attempts)
